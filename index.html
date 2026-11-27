@@ -41,6 +41,7 @@
           <button id="refreshButton" class="secondary" type="button">Refresh model</button>
           <button id="colourGroupsButton" class="secondary group-colour-button" type="button" title="Colour each visible group" aria-label="Colour each visible group">🎨</button>
           <button id="tagButton" class="secondary" type="button">Tag current list</button>
+          <button id="exportButton" class="secondary" type="button" title="Download the current list as CSV" disabled>Export</button>
           <button id="deleteMarkupsButton" class="danger" type="button">Delete all markups</button>
         </div>
       </div>
@@ -50,7 +51,10 @@
         <button class="tab" type="button" data-tab="uniqueId" role="tab">Unique ID <span id="uniqueIdCount"></span></button>
       </div>
       <input id="filterInput" type="search" placeholder="Filter the current list…">
-      <div id="loadingState" class="loading" hidden><span class="spinner"></span><span id="loadingText">Reading model objects…</span></div>
+      <div id="loadingState" class="loading" role="status" hidden>
+        <span id="loadingIcon" class="read-icon" aria-hidden="true"></span>
+        <span id="loadingText"></span>
+      </div>
       <div id="emptyState" class="empty" hidden></div>
       <ul id="browserList" class="browser-list" aria-label="Model objects"></ul>
     </section>
