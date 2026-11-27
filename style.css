@@ -38,7 +38,15 @@ button.danger:hover:not(:disabled) { background: #991b1b; }
 .tab.active { border-bottom-color: #2563eb; color: #1f2937; }
 .tab span { color: #94a3b8; font-weight: 400; }
 .loading { display: flex; align-items: center; gap: 9px; padding: 16px 2px; color: #5f6b7a; font-size: 13px; }
-.spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #d7dde5; border-top-color: #2563eb; border-radius: 50%; animation: spin .7s linear infinite; }
+.loading[hidden] { display: none; }
+.read-icon { display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 16px; border-radius: 50%; font-weight: 700; }
+.loading[data-state="reading"] .read-icon { border: 2px solid #d7dde5; border-top-color: #2563eb; animation: spin .7s linear infinite; }
+.loading[data-state="complete"] { color: #166534; }
+.loading[data-state="complete"] .read-icon { background: #dcfce7; }
+.loading[data-state="warning"] { color: #92400e; }
+.loading[data-state="warning"] .read-icon { background: #fef3c7; }
+.loading[data-state="error"] { color: #b91c1c; }
+.loading[data-state="error"] .read-icon { background: #fee2e2; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .empty { padding: 16px 2px; font-size: 13px; }
 .browser-list, .partial-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 390px; overflow-y: auto; border: 1px solid #d7dde5; border-radius: 8px; background: #fff; }
@@ -49,8 +57,9 @@ button.danger:hover:not(:disabled) { background: #991b1b; }
 .arrow:hover { background: #e2e8f0; }
 .arrow.open { transform: rotate(90deg); }
 .group-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-count, .dupe-badge { border-radius: 10px; padding: 1px 7px; font-size: 11px; font-weight: 400; }
+.group-count, .group-quantity, .dupe-badge { border-radius: 10px; padding: 1px 7px; font-size: 11px; font-weight: 400; }
 .group-count { background: #e2e8f0; color: #64748b; }
+.group-quantity { background: #dbeafe; color: #1e40af; white-space: nowrap; }
 .colour-btn { flex: 0 0 auto; padding: 3px 5px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font-size: 13px; line-height: 1; }
 .colour-btn:hover { background: #e2e8f0; }
 .colour-btn.active { border-color: #2563eb; background: #dbeafe; }
