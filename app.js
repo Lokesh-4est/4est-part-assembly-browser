@@ -137,53 +137,80 @@ function mapPropertyValues(object, modelId, maps) {
   }
 }
 
+function setModelReadStatus(kind, message) {
+  const status = el("loadingState");
+  status.dataset.state = kind;
+  el("loadingIcon").textContent = { reading: "", complete: "\u2713", warning: "!", error: "!" }[kind];
+  el("loadingText").textContent = message;
+  status.hidden = false;
+}
+
 async function refreshModel(useSelection = false) {
-  if (!API) return;
-  el("loadingState").hidden = false;
+  const refreshButton = el("refreshButton");
+  if (!API || refreshButton.disabled) return;
+  refreshButton.disabled = true;
+  el("exportButton").disabled = true;
   el("emptyState").hidden = true;
-  el("loadingText").textContent = "Reading complete model…";
+  setModelReadStatus("reading", useSelection ? "Checking viewer selection…" : "Reading complete model…");
   setResult();
   clearPartialResults();
 
-  let modelObjects = [];
-  if (useSelection) {
-    try { modelObjects = await getSelectedModelObjectIds(); }
-    catch (error) { log("Selection read failed; refreshing complete model", error.message); }
-  }
-  const selectedOnly = modelObjects.length > 0;
-  if (!selectedOnly) modelObjects = await getAllModelObjectIds();
-  const scope = selectedOnly ? "selected objects" : "complete model";
-  const total = modelObjects.reduce((sum, model) => sum + model.objectRuntimeIds.length, 0);
-  if (!total) {
-    el("loadingState").hidden = true;
-    el("emptyState").hidden = false;
-    el("emptyState").textContent = "Couldn't read any objects from the complete model. Check Advanced → Debug log.";
-    return;
-  }
-  el("loadingText").textContent = `Reading ${scope}…`;
-
-  const maps = { assembly: new Map(), part: new Map(), uniqueId: new Map() };
-  let completed = 0;
-  for (const { modelId, objectRuntimeIds } of modelObjects) {
-    for (let index = 0; index < objectRuntimeIds.length; index += 200) {
-      const batch = objectRuntimeIds.slice(index, index + 200);
-      try {
-        const objects = await API.viewer.getObjectProperties(modelId, batch);
-        for (const object of objects || []) mapPropertyValues(object, modelId, maps);
-      } catch (error) { log(`Property read failed for ${modelId}, batch ${index}`, error.message); }
-      completed += batch.length;
-      el("loadingText").textContent = `Reading ${scope}… (${completed}/${total})`;
+  try {
+    let modelObjects = [];
+    if (useSelection) {
+      try { modelObjects = await getSelectedModelObjectIds(); }
+      catch (error) { log("Selection read failed; refreshing complete model", error.message); }
     }
-  }
+    const selectedOnly = modelObjects.length > 0;
+    const scope = selectedOnly ? "selected objects" : "complete model";
+    setModelReadStatus("reading", `Reading ${scope}…`);
+    if (!selectedOnly) modelObjects = await getAllModelObjectIds();
 
-  state.modelObjects = modelObjects;
-  state.assemblies = [...maps.assembly].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
-  state.parts = [...maps.part].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
-  state.uniqueIds = [...maps.uniqueId].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
-  el("loadingState").hidden = true;
-  renderBrowser();
-  if (selectedOnly) setResult(`Showing browser values for ${total} selected object${total === 1 ? "" : "s"}.`, "ok");
-  log("Model browser refreshed", { scope, objects: completed, assemblies: state.assemblies.length, parts: state.parts.length, uniqueIds: state.uniqueIds.length });
+    const total = modelObjects.reduce((sum, model) => sum + model.objectRuntimeIds.length, 0);
+    const maps = { assembly: new Map(), part: new Map(), uniqueId: new Map() };
+    let processed = 0;
+    let failed = 0;
+    for (const { modelId, objectRuntimeIds } of modelObjects) {
+      for (let index = 0; index < objectRuntimeIds.length; index += 200) {
+        const batch = objectRuntimeIds.slice(index, index + 200);
+        try {
+          const objects = await API.viewer.getObjectProperties(modelId, batch);
+          for (const object of objects || []) mapPropertyValues(object, modelId, maps);
+        } catch (error) {
+          failed += batch.length;
+          log(`Property read failed for ${modelId}, batch ${index}`, error.message);
+        }
+        processed += batch.length;
+        el("loadingText").textContent = `Reading ${scope}… (${processed.toLocaleString()}/${total.toLocaleString()})`;
+      }
+    }
+
+    state.modelObjects = modelObjects;
+    state.assemblies = [...maps.assembly].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
+    state.parts = [...maps.part].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
+    state.uniqueIds = [...maps.uniqueId].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
+    renderBrowser();
+
+    const subject = selectedOnly ? "Selection" : "Model";
+    if (total === failed) {
+      el("emptyState").hidden = true;
+      const objectType = selectedOnly ? "selected objects" : "model objects";
+      setModelReadStatus("error", `Couldn't read any ${objectType}. Check Advanced → Debug log.`);
+    } else if (failed) {
+      setModelReadStatus("warning", `${subject} read incomplete. ${failed.toLocaleString()} of ${total.toLocaleString()} objects could not be checked.`);
+    } else {
+      const count = total.toLocaleString();
+      setModelReadStatus("complete", `${subject} read complete. ${count} object${total === 1 ? "" : "s"} checked.`);
+      if (selectedOnly) setResult(`Showing browser values for ${count} selected object${total === 1 ? "" : "s"}.`, "ok");
+    }
+    log("Model browser refreshed", { scope, objects: processed, failed, assemblies: state.assemblies.length, parts: state.parts.length, uniqueIds: state.uniqueIds.length });
+  } catch (error) {
+    setModelReadStatus("error", "Couldn't refresh the model browser. Check Advanced → Debug log.");
+    log("Model browser refresh failed", error.message);
+  } finally {
+    refreshButton.disabled = false;
+    el("exportButton").disabled = !visibleBrowserItems().length;
+  }
 }
 
 function getGroupKey(value) {
@@ -233,6 +260,42 @@ function selectorFor(entries) {
   return { modelObjectIds: [...byModel].map(([modelId, objectRuntimeIds]) => ({ modelId, objectRuntimeIds: uniqueIds(objectRuntimeIds) })) };
 }
 
+function countBrowserObjects(entries) {
+  return selectorFor(entries).modelObjectIds.reduce((count, model) => count + model.objectRuntimeIds.length, 0);
+}
+
+function browserCsvCell(value) {
+  const text = String(value);
+  // Keep model-supplied values from becoming formulas when opened in a spreadsheet.
+  const safeText = typeof value === "string" && /^[\s\uFEFF]*[=+@-]/u.test(text) ? `'${text}` : text;
+  return `"${safeText.replace(/"/g, '""')}"`;
+}
+
+function exportCurrentList() {
+  const items = visibleBrowserItems();
+  if (el("refreshButton").disabled || !items.length) return;
+
+  const rows = [["Group", PROPERTY_NAMES[state.activeTab], "Quantity"]];
+  for (const groupData of buildBrowserGroups(items)) {
+    for (const item of groupData.items) {
+      rows.push([groupData.group, item.value, countBrowserObjects(item.entries)]);
+    }
+  }
+  const csv = rows.map((row) => row.map(browserCsvCell).join(",")).join("\r\n") + "\r\n";
+  const file = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `4est-${currentBrowserLabel().toLowerCase().replace(/\s+/g, "-")}.csv`;
+  try {
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 async function selectAndZoom(entries, message) {
   try {
     const selector = selectorFor(entries);
@@ -253,6 +316,7 @@ function renderBrowser() {
   const items = currentItems();
   const filter = normalize(el("filterInput").value);
   const filtered = visibleBrowserItems();
+  el("exportButton").disabled = el("refreshButton").disabled || !filtered.length;
   if (!filtered.length) {
     el("emptyState").hidden = false;
     el("emptyState").textContent = items.length ? "No matches for that filter." : "No values of this type were found in this model.";
@@ -267,10 +331,15 @@ function renderBrowser() {
     arrow.addEventListener("click", (event) => { event.stopPropagation(); open ? expanded.delete(groupData.group) : expanded.add(groupData.group); renderBrowser(); });
     const label = document.createElement("span"); label.className = "group-label"; label.textContent = groupData.group;
     const count = document.createElement("span"); count.className = "group-count"; count.textContent = groupData.items.length;
+    count.title = "Distinct values";
+    const quantity = document.createElement("span");
+    quantity.className = "group-quantity";
+    quantity.textContent = `Qty ${countBrowserObjects(groupData.entries).toLocaleString()}`;
+    quantity.title = "Total model objects in this group";
     const colour = document.createElement("button"); colour.className = "colour-btn"; colour.textContent = "🎨"; colour.type = "button"; colour.title = "Colour"; colour.setAttribute("aria-label", "Colour");
     if (state.coloredGroups[state.activeTab].has(groupData.group)) colour.classList.add("active");
     colour.addEventListener("click", (event) => { event.stopPropagation(); openColourPopover(colour, groupData); });
-    row.append(arrow, label, count, colour);
+    row.append(arrow, label, count, quantity, colour);
     row.addEventListener("click", () => selectAndZoom(groupData.entries, `Selected ${groupData.entries.length} object(s) in "${groupData.group}".`));
     list.append(row);
     if (!open) continue;
@@ -753,6 +822,7 @@ function setupUI() {
   el("refreshButton").addEventListener("click", () => refreshModel(true));
   el("colourGroupsButton").addEventListener("click", colourVisibleGroups);
   el("tagButton").addEventListener("click", tagCurrentList);
+  el("exportButton").addEventListener("click", exportCurrentList);
   el("deleteMarkupsButton").addEventListener("click", deleteAllMarkups);
   el("findButton").addEventListener("click", searchLocator);
   el("locatorInput").addEventListener("keydown", (event) => { if (event.key === "Enter") searchLocator(); });
