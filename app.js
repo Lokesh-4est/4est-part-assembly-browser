@@ -362,9 +362,7 @@ function renderBrowser() {
     for (const item of groupData.items) {
       const child = document.createElement("li"); child.className = "leaf-row";
       const text = document.createElement("span"); text.textContent = item.value; child.append(text);
-      if (isUniqueId) {
-        child.append(createQuantityBadge(1, "One assembly for this Unique ID"));
-      } else if (item.entries.length > 1) {
+      if (!isUniqueId && item.entries.length > 1) {
         const duplicates = document.createElement("span");
         duplicates.className = "dupe-badge";
         duplicates.textContent = `${item.entries.length}×`;
