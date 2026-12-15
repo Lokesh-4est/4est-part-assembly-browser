@@ -276,9 +276,11 @@ function exportCurrentList() {
   if (el("refreshButton").disabled || !items.length) return;
 
   const rows = [["Group", PROPERTY_NAMES[state.activeTab], "Quantity"]];
+  const isUniqueId = state.activeTab === "uniqueId";
   for (const groupData of buildBrowserGroups(items)) {
     for (const item of groupData.items) {
-      rows.push([groupData.group, item.value, countBrowserObjects(item.entries)]);
+      const quantity = isUniqueId ? 1 : countBrowserObjects(item.entries);
+      rows.push([groupData.group, item.value, quantity]);
     }
   }
   const csv = rows.map((row) => row.map(browserCsvCell).join(",")).join("\r\n") + "\r\n";
@@ -308,6 +310,14 @@ async function selectAndZoom(entries, message) {
   }
 }
 
+function createQuantityBadge(quantity, title) {
+  const badge = document.createElement("span");
+  badge.className = "group-quantity";
+  badge.textContent = `Qty ${quantity.toLocaleString()}`;
+  badge.title = title;
+  return badge;
+}
+
 function renderBrowser() {
   closeColourPopover();
   renderCounts();
@@ -323,6 +333,7 @@ function renderBrowser() {
     return;
   }
   el("emptyState").hidden = true;
+  const isUniqueId = state.activeTab === "uniqueId";
   const expanded = state.expandedGroups[state.activeTab];
   for (const groupData of buildBrowserGroups(filtered)) {
     const open = Boolean(filter) || expanded.has(groupData.group);
@@ -330,16 +341,20 @@ function renderBrowser() {
     const arrow = document.createElement("button"); arrow.className = `arrow ${open ? "open" : ""}`; arrow.textContent = "▶"; arrow.setAttribute("aria-label", "Expand group");
     arrow.addEventListener("click", (event) => { event.stopPropagation(); open ? expanded.delete(groupData.group) : expanded.add(groupData.group); renderBrowser(); });
     const label = document.createElement("span"); label.className = "group-label"; label.textContent = groupData.group;
-    const count = document.createElement("span"); count.className = "group-count"; count.textContent = groupData.items.length;
-    count.title = "Distinct values";
-    const quantity = document.createElement("span");
-    quantity.className = "group-quantity";
-    quantity.textContent = `Qty ${countBrowserObjects(groupData.entries).toLocaleString()}`;
-    quantity.title = "Total model objects in this group";
+    row.append(arrow, label);
+    if (isUniqueId) {
+      row.append(createQuantityBadge(groupData.items.length, "One assembly per Unique ID in this group"));
+    } else {
+      const count = document.createElement("span");
+      count.className = "group-count";
+      count.textContent = groupData.items.length;
+      count.title = "Distinct values";
+      row.append(count, createQuantityBadge(countBrowserObjects(groupData.entries), "Total model objects in this group"));
+    }
     const colour = document.createElement("button"); colour.className = "colour-btn"; colour.textContent = "🎨"; colour.type = "button"; colour.title = "Colour"; colour.setAttribute("aria-label", "Colour");
     if (state.coloredGroups[state.activeTab].has(groupData.group)) colour.classList.add("active");
     colour.addEventListener("click", (event) => { event.stopPropagation(); openColourPopover(colour, groupData); });
-    row.append(arrow, label, count, quantity, colour);
+    row.append(colour);
     row.addEventListener("click", () => selectAndZoom(groupData.entries, `Selected ${groupData.entries.length} object(s) in "${groupData.group}".`));
     list.append(row);
     if (!open) continue;
@@ -347,7 +362,14 @@ function renderBrowser() {
     for (const item of groupData.items) {
       const child = document.createElement("li"); child.className = "leaf-row";
       const text = document.createElement("span"); text.textContent = item.value; child.append(text);
-      if (item.entries.length > 1) { const duplicates = document.createElement("span"); duplicates.className = "dupe-badge"; duplicates.textContent = `${item.entries.length}×`; child.append(duplicates); }
+      if (isUniqueId) {
+        child.append(createQuantityBadge(1, "One assembly for this Unique ID"));
+      } else if (item.entries.length > 1) {
+        const duplicates = document.createElement("span");
+        duplicates.className = "dupe-badge";
+        duplicates.textContent = `${item.entries.length}×`;
+        child.append(duplicates);
+      }
       child.addEventListener("click", (event) => { event.stopPropagation(); selectAndZoom(item.entries, `Zoomed to "${item.value}".`); });
       children.append(child);
     }
