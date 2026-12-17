@@ -122,17 +122,84 @@ async function getAllModelObjectIds() {
   } catch (error) { log("getSelection() fallback failed", error.message); return []; }
 }
 
+// Keep sums in paise so repeated additions do not accumulate rounding errors.
+const costFormat = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger" });
+function costInPaise(raw) {
+  const text = display(raw).replace(/^(?:₹|INR|Rs\.?)\s*/i, "");
+  if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/.test(text)) return null;
+  const [whole, fraction = ""] = text.replace(/,/g, "").split(".");
+  const amount = Math.abs(Number(whole)) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2))
+    + (Number(fraction[2]) >= 5 ? 1 : 0);
+  return Number.isSafeInteger(amount) ? (text.startsWith("-") ? -amount : amount) : null;
+}
+
 function mapPropertyValues(object, modelId, maps) {
+  const entry = { modelId, objectRuntimeId: object.id, cost: null, uid: "", assembly: false };
+  const prices = new Set();
+  let hasMark = false, hasPart = false;
+  let assemblyClass = normalize(object.class) === "ifcelementassembly";
   for (const propertySet of object.properties || []) {
-    for (const property of propertySet.properties || []) {
+    const properties = propertySet.properties || [];
+    const costSet = normalize(propertySet.name) === "uda_cost";
+    for (const property of properties) {
       const value = display(property.value);
       if (!value) continue;
+      const name = normalize(property.name);
+      if (name === "uda_cost" || (costSet && (properties.length === 1 || name === "cost" || name === "value"))) {
+        prices.add(costInPaise(value));
+      }
+      if (value.toUpperCase() === "IFCELEMENTASSEMBLY") assemblyClass = true;
       const key = property.name === PROPERTY_NAMES.assembly ? "assembly" :
         property.name === PROPERTY_NAMES.part ? "part" :
         property.name === PROPERTY_NAMES.uniqueId ? "uniqueId" : null;
       if (!key) continue;
       if (!maps[key].has(value)) maps[key].set(value, []);
-      maps[key].get(value).push({ modelId, objectRuntimeId: object.id });
+      if (key === "uniqueId") entry.uid = value;
+      if (key === "assembly") hasMark = true;
+      if (key === "part") hasPart = true;
+      maps[key].get(value).push(entry);
+    }
+  }
+  entry.assembly = assemblyClass || (hasMark && !hasPart);
+  if (prices.size === 1) entry.cost = prices.values().next().value;
+}
+
+function uniqueIdCost(entries) {
+  // Prefer the assembly's own price. Repeated copies on children count once.
+  const priced = entries.filter(entry => entry.cost !== null);
+  const roots = priced.filter(entry => entry.assembly);
+  const prices = new Set((roots.length ? roots : priced).map(entry => entry.cost));
+  return prices.size === 1 ? prices.values().next().value : null;
+}
+
+function sumCosts(values) {
+  let total = 0, known = 0, missing = 0;
+  for (const value of values) {
+    if (value === null) { missing++; continue; }
+    total += value;
+    known++;
+  }
+  return { cost: known ? total : null, missing };
+}
+
+function assignBrowserCosts() {
+  const byUid = new Map();
+  for (const item of state.uniqueIds) {
+    item.cost = uniqueIdCost(item.entries);
+    item.missing = item.cost === null ? 1 : 0;
+    byUid.set(item.value, item.cost);
+  }
+  for (const items of [state.assemblies, state.parts]) {
+    for (const item of items) {
+      const prices = new Map();
+      for (const entry of item.entries) {
+        if (items === state.assemblies && entry.uid) {
+          prices.set("uid:" + entry.uid, byUid.get(entry.uid));
+        } else {
+          prices.set(`object:${entry.modelId}:${entry.objectRuntimeId}`, entry.cost);
+        }
+      }
+      Object.assign(item, sumCosts(prices.values()));
     }
   }
 }
@@ -189,6 +256,7 @@ async function refreshModel(useSelection = false) {
     state.assemblies = [...maps.assembly].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
     state.parts = [...maps.part].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
     state.uniqueIds = [...maps.uniqueId].map(([value, entries]) => ({ value, entries })).sort((a, b) => naturalCompare(a.value, b.value));
+    assignBrowserCosts();
     renderBrowser();
 
     const subject = selectedOnly ? "Selection" : "Model";
@@ -275,12 +343,12 @@ function exportCurrentList() {
   const items = visibleBrowserItems();
   if (el("refreshButton").disabled || !items.length) return;
 
-  const rows = [["Group", PROPERTY_NAMES[state.activeTab], "Quantity"]];
+  const rows = [["Group", PROPERTY_NAMES[state.activeTab], "Quantity", "Cost (INR)"]];
   const isUniqueId = state.activeTab === "uniqueId";
   for (const groupData of buildBrowserGroups(items)) {
     for (const item of groupData.items) {
       const quantity = isUniqueId ? 1 : countBrowserObjects(item.entries);
-      rows.push([groupData.group, item.value, quantity]);
+      rows.push([groupData.group, item.value, quantity, item.missing ? "" : item.cost / 100]);
     }
   }
   const csv = rows.map((row) => row.map(browserCsvCell).join(",")).join("\r\n") + "\r\n";
@@ -318,6 +386,20 @@ function createQuantityBadge(quantity, title) {
   return badge;
 }
 
+function createCostLabel(cost, missing) {
+  const label = document.createElement("span");
+  label.className = "browser-cost";
+  label.textContent = cost === null ? "—" : "₹" + costFormat.format(cost / 100);
+  if (missing) {
+    label.classList.add("incomplete");
+    if (cost !== null) label.textContent += " *";
+    label.title = `${cost === null ? "Cost unavailable" : "Partial cost"} · ${missing} missing or conflicting UDA_COST value(s)`;
+  } else {
+    label.title = "Cost (INR)";
+  }
+  return label;
+}
+
 function renderBrowser() {
   closeColourPopover();
   renderCounts();
@@ -341,7 +423,9 @@ function renderBrowser() {
     const arrow = document.createElement("button"); arrow.className = `arrow ${open ? "open" : ""}`; arrow.textContent = "▶"; arrow.setAttribute("aria-label", "Expand group");
     arrow.addEventListener("click", (event) => { event.stopPropagation(); open ? expanded.delete(groupData.group) : expanded.add(groupData.group); renderBrowser(); });
     const label = document.createElement("span"); label.className = "group-label"; label.textContent = groupData.group;
-    row.append(arrow, label);
+    const groupCost = sumCosts(groupData.items.map(item => item.cost));
+    const missing = groupData.items.reduce((count, item) => count + item.missing, 0);
+    row.append(arrow, label, createCostLabel(groupCost.cost, missing));
     if (isUniqueId) {
       row.append(createQuantityBadge(groupData.items.length, "One assembly per Unique ID in this group"));
     } else {
@@ -362,6 +446,7 @@ function renderBrowser() {
     for (const item of groupData.items) {
       const child = document.createElement("li"); child.className = "leaf-row";
       const text = document.createElement("span"); text.textContent = item.value; child.append(text);
+      child.append(createCostLabel(item.cost, item.missing));
       if (!isUniqueId && item.entries.length > 1) {
         const duplicates = document.createElement("span");
         duplicates.className = "dupe-badge";
